@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Forge · Cluster</title>
+<style>
+*{box-sizing:border-box} body{margin:auto;max-width:1170px;padding:32px 5%;background:#f5f6f8;color:#172337;font:15px system-ui}
+header,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #d3dbe5;padding-bottom:20px}b{font-size:21px;letter-spacing:-.7px}
+h1{margin:36px 0 20px;font-size:32px;letter-spacing:-1px}h2{font-size:17px;margin:26px 0 12px}
+section,article{background:white;border:1px solid #dbe1e9;border-radius:12px;overflow:auto}
+#stats,#workers{display:grid;grid-template-columns:repeat(auto-fit,minmax(162px,1fr));gap:12px}
+article{padding:18px}strong{font-size:30px;display:block}small,th{font-size:13px;color:#586780;font-weight:500}
+table{border-collapse:collapse;width:100%;white-space:nowrap}td,th{text-align:left;padding:13px 15px;border-bottom:1px solid #ecedf2}
+tr:last-child td{border:none}button,select{font:inherit;border:1px solid #c7d2df;background:white;color:#163459;border-radius:7px;padding:5px 10px;cursor:pointer}
+button:hover{background:#e9f1ff}button+button{margin-left:6px}
+.running,#sync{color:#1362be}.done{color:#087653}.queued{color:#905700}.failed,#error{color:#b82937}
+pre{padding:20px;background:#142034;color:#c6f4df;max-height:340px;overflow:auto;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+#workers article{display:grid;gap:6px}#workers span{overflow-wrap:anywhere}code{font:13px monospace}
+</style>
+<header><b>◩ &nbsp;Forge Scheduler</b><span id="sync">Connecting…</span></header>
+<h1>Cluster overview</h1>
+<div id="stats"></div>
+<h2>Workers</h2><div id="workers"></div>
+<div class="line"><h2>Job queue</h2><select aria-label="Filter jobs" id="filter">
+<option value="">All states</option><option>queued</option><option>running</option><option>done</option><option>failed</option><option>cancelled</option></select></div>
+<p id="error" role="alert"></p>
+<section><table><thead><tr><th>Job</th><th>State</th><th>Worker</th><th>MiB</th><th>Priority</th><th>Attempt</th><th>Actions</th></tr></thead><tbody></tbody></table></section>
+<h2 id="title">Job logs</h2><pre>Select Logs to follow a job.</pre>
+<script>
+const $=s=>document.querySelector(s)
+function item(tag,text,cls=''){
+  const el=document.createElement(tag)
+  el.textContent=text
+  el.className=cls
+  return el
+}
+async function api(route,data={}){
+  const r=await fetch('/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+  if(!r.ok) throw Error(r.statusText)
+  return r.json()
+}
+let selected=null, generation=0
+async function action(route,id){
+  try{
+    $('#error').textContent=''
+    if(route==='logs') selected=id
+    else selected=(await api(route,{id})).id
+    await refresh()
+  }catch(e){$('#error').textContent=e.message}
+}
+async function refresh(){
+  const seq=++generation
+  try{
+    const jobs=await api('jobs'), workers=await api('workers')
+    const output=selected ? await api('logs',{id:selected}):null
+    if(seq!==generation)return
+    $('#sync').textContent='● Connected · '+new Date().toLocaleTimeString()
+    $('#stats').replaceChildren(...['Workers','running','queued','done','failed'].map(k=>{
+      const card=item('article','')
+      card.append(item('small',k==='done'?'Completed':k[0].toUpperCase()+k.slice(1)),
+        item('strong',k==='Workers'?workers.length:jobs.filter(j=>j.state===k).length,k))
+      return card
+    }))
+    $('#workers').replaceChildren(...workers.map(w=>{
+      const card=item('article',''), job=jobs.find(j=>j.worker===w.name&&j.state==='running')
+      card.append(item('span',w.name),item('small',w.memory+' MiB advertised'),
+        item('span',job?'Running #'+job.id:'Idle',job?'running':'done'))
+      return card
+    }))
+    if(!workers.length)$('#workers').append(item('code','Start a worker with python3 forge.py worker local'))
+    const rows=jobs.filter(j=>!$('#filter').value||j.state===$('#filter').value)
+    $('tbody').replaceChildren(...rows.map(j=>{
+      const tr=item('tr',''), actions=item('td','')
+      for(const route of ['logs',['running','queued'].includes(j.state)?'cancel':'retry']){
+        const btn=item('button',route[0].toUpperCase()+route.slice(1))
+        btn.onclick=()=>action(route,j.id)
+        actions.append(btn)
+      }
+      tr.append(item('td','#'+j.id+' · '+j.task),item('td',j.state,j.state),item('td',j.worker||'—'),
+        item('td',j.memory),item('td',j.priority),item('td',j.attempt),actions)
+      return tr
+    }))
+    if(!rows.length){
+      const row=$('tbody').insertRow(), cell=row.insertCell()
+      cell.colSpan=7
+      cell.textContent=jobs.length?'No matching jobs':'Submit a job with python3 forge.py submit train'
+    }
+    if(output){
+      $('#title').textContent='Job #'+selected+' · '+output.state
+      const box=$('pre'), atEnd=box.scrollHeight-box.scrollTop<=box.clientHeight+12
+      box.textContent=output.log||'Waiting for output…'
+      if(atEnd)box.scrollTop=box.scrollHeight
+    }
+  }catch(e){$('#sync').textContent='Disconnected · retrying'}
+}
+$('#filter').onchange=refresh
+refresh()
+setInterval(refresh,2000)
+</script>
+</html>
