@@ -1,0 +1,3 @@
+placement.so
+*.sqlite*
+__pycache__/
